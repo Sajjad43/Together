@@ -1,0 +1,17 @@
+# Dependencies
+frontend/node_modules/
+
+# Build output
+frontend/dist/
+
+# Local environment files and logs
+frontend/.env
+frontend/.env.*
+!frontend/.env.example
+*.local
+*.log
+
+# Editor and operating-system files
+.vscode/
+.idea/
+.DS_Store
