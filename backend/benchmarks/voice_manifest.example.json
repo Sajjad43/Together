@@ -1,0 +1,8 @@
+{"recordings":[
+{"recording_id":"E01","recording_event":"event_e01","participant_id":"P01","split":"enrollment","path":"enrollment/P01_enroll.wav","speech_intervals":[[0.5,6.0]]},
+{"recording_id":"E02","recording_event":"event_e02","participant_id":"P02","split":"enrollment","path":"enrollment/P02_enroll.wav","speech_intervals":[[0.5,6.0]]},
+{"recording_id":"C01","recording_event":"event_c01","participant_id":"P01","split":"calibration","path":"calibration/P01_cal_01.wav","speech_intervals":[[0.5,3.0]]},
+{"recording_id":"C04","recording_event":"event_c04","participant_id":"P04","split":"calibration","path":"calibration/P04_cal_01.wav","speech_intervals":[[0.5,3.0]]},
+{"recording_id":"T01","recording_event":"event_t01","participant_id":"P01","split":"evaluation","path":"evaluation/P01_test_01.wav","speech_intervals":[[0.5,3.0]]},
+{"recording_id":"T04","recording_event":"event_t04","participant_id":"P04","split":"evaluation","path":"evaluation/P04_test_01.wav","speech_intervals":[[0.5,3.0]]}
+]}

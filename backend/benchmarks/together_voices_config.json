@@ -1,0 +1,6 @@
+{
+  "dataset_root": "~/Downloads/Together-rounds",
+  "manifest": "manifest.csv",
+  "enrolled_participants": ["P01", "P02", "P03", "P04"],
+  "unknown_calibration_participant": "P06"
+}

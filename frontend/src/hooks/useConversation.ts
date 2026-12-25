@@ -16,7 +16,7 @@ export function useConversation() {
 
   const startConversation = useCallback((response: ConversationResponse) => { setPromptData(response); setElapsedSeconds(0); setStatus('starting') }, [])
   const activateRecording = useCallback(() => { setStatus((current) => current === 'starting' ? 'recording' : current) }, [])
-  const beginProcessing = useCallback(() => { setStatus((current) => current === 'recording' || current === 'paused' ? 'processing' : current) }, [])
+  const beginProcessing = useCallback(() => { setStatus((current) => current === 'recording' || current === 'paused' || current === 'error' ? 'processing' : current) }, [])
   const completeProcessing = useCallback((response: ConversationResponse | null) => {
     if (response === null) { setStatus('ended'); return }
     setPromptData(response)
@@ -31,7 +31,8 @@ export function useConversation() {
   }, [status])
   const endSession = useCallback(() => setStatus('ended'), [])
   const reportError = useCallback(() => setStatus('error'), [])
+  const recordAgain = useCallback(() => { setElapsedSeconds(0); setStatus((current) => current === 'error' || current === 'paused' ? 'starting' : current) }, [])
   const returnHome = useCallback(() => { setPromptData(null); setElapsedSeconds(0); setStatus('welcome') }, [])
 
-  return { status, prompt: promptData?.prompt ?? '', topic: promptData?.topic ?? '', context: promptData?.context ?? '', roundId: promptData?.roundId ?? '', elapsedSeconds, startConversation, activateRecording, beginProcessing, completeProcessing, pauseDiscussion, resumeDiscussion, skipPrompt, endSession, reportError, returnHome }
+  return { status, prompt: promptData?.prompt ?? '', topic: promptData?.topic ?? '', context: promptData?.context ?? '', roundId: promptData?.roundId ?? '', elapsedSeconds, startConversation, activateRecording, beginProcessing, completeProcessing, pauseDiscussion, resumeDiscussion, skipPrompt, endSession, reportError, recordAgain, returnHome }
 }

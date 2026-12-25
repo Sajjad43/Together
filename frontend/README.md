@@ -49,14 +49,17 @@ Copy `.env.example` to a local `.env` file. Mock mode is the default:
 VITE_USE_MOCK_API=true
 ```
 
-To use a future FastAPI backend, set:
+To use the local FastAPI backend, set:
 
 ```env
 VITE_USE_MOCK_API=false
-VITE_API_BASE_URL=http://localhost:8000
+VITE_BACKEND_PROXY_TARGET=http://127.0.0.1:8000
+VITE_CONVERSATION_PROCESSING_TIMEOUT_MS=135000
 ```
 
-Then restart Vite. The API client uses these endpoints:
+Vite forwards browser requests beginning with `/api` to that target. This avoids
+cross-origin browser requests during development. Then restart Vite. The API
+client uses these endpoints:
 
 - `POST /api/session/start`
 - `POST /api/conversation/reflect`
@@ -64,6 +67,70 @@ Then restart Vite. The API client uses these endpoints:
 - `POST /api/session/end`
 
 Audio is sent as `FormData` with one `audio_segments` file per valid recording segment. The client does not combine separately encoded pause/resume segments. No API key belongs in this frontend.
+
+`VITE_CONVERSATION_PROCESSING_TIMEOUT_MS` applies only to the Done/upload path.
+Its default is 135 seconds, which is longer than the main backend's 120-second
+development transcription timeout and leaves a small local-network margin.
+Start, Skip, and End Session retain shorter request timeouts.
+
+## Transcription recovery
+
+After **Done**, Together stops the microphone immediately, shows the gray
+microphone, and displays **Preparing your next question…** while the backend
+transcribes the recording. The family never sees the transcript.
+
+If preparation fails, Together keeps only the unsent recording blobs in memory
+for the current page session. It offers **Try Again**, **Record Again**, **Skip
+Question**, and **End Session**. A successful response clears those blobs from
+memory. No recordings or transcripts are placed in browser storage or logged to
+the console.
+
+## Local development transcript inspector
+
+The family-facing app does not show or retain transcription text. For a local
+development check only, enable both ignored local configuration files:
+
+```env
+# backend/.env
+TOGETHER_ENV=development
+ENABLE_TRANSCRIPTION_DEBUG=true
+
+# frontend/.env.local
+VITE_SHOW_TRANSCRIPTION_DEBUG=true
+```
+
+After restarting both servers, open the collapsed **Developer Panel** below the
+conversation screen. After Done completes, it shows the completed round, with
+separate transcript, speaker, participation and performance tabs. It keeps one
+round in page memory only; use **Clear Results**, end the session, or refresh
+the page to remove it. Vite excludes the panel from production builds. The old
+`VITE_DEV_TRANSCRIPT_DEBUG` is recognized only when the preferred setting is
+absent. To disable it, set `VITE_SHOW_TRANSCRIPTION_DEBUG=false` and
+`ENABLE_TRANSCRIPTION_DEBUG=false`, then restart both servers. Never enable
+these settings for participant sessions or a deployed application.
+
+## Run the frontend and backend together
+
+Open two VS Code terminals.
+
+In the first terminal, start FastAPI:
+
+```powershell
+cd backend
+.\.venv\Scripts\Activate.ps1
+python -m uvicorn main:app --reload --host 127.0.0.1 --port 8000
+```
+
+In the second terminal, start Vite:
+
+```powershell
+cd frontend
+npm.cmd run dev
+```
+
+Open the Vite address, normally `http://127.0.0.1:5173`. Keep
+`VITE_USE_MOCK_API=false` in `frontend/.env.local`. Stop either server with
+`Ctrl+C` in its own terminal.
 
 ## Known limitations
 

@@ -1,0 +1,10 @@
+{
+  "dataset": "<local-path-to-Together-voices>",
+  "manifest_sha256": "<original-manifest-sha256>",
+  "enrolled": ["P01", "P02", "P03", "P04"],
+  "unknown_calibration": "P06",
+  "unknown_evaluation": "P05",
+  "min_similarity": 0.4,
+  "min_margin": 0.1,
+  "min_speech_seconds": 1
+}

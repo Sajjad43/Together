@@ -1,13 +1,17 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ConversationResponse } from '../types/conversation'
+import type { ConversationResponse, DevelopmentDebug } from '../types/conversation'
 
-const serviceMocks = vi.hoisted(() => ({
-  startSession: vi.fn(),
-  submitConversation: vi.fn(),
-  skipQuestion: vi.fn(),
-  endSession: vi.fn(),
-}))
+const serviceMocks = vi.hoisted(() => {
+  // These regression tests cover the existing conversation path only.
+  vi.stubEnv('VITE_VOICE_ENROLLMENT_ENABLED', 'false')
+  return {
+    startSession: vi.fn(),
+    submitConversation: vi.fn(),
+    skipQuestion: vi.fn(),
+    endSession: vi.fn(),
+  }
+})
 
 vi.mock('../services/conversationService', () => ({
   conversationService: serviceMocks,
@@ -18,6 +22,8 @@ import App from '../App'
 const firstPrompt: ConversationResponse = { sessionId: 'S001', roundId: 'R001', topic: 'Physical activity', context: 'Your family was more active on Saturday than on other days this week.', prompt: 'What was different about Saturday for each of you?' }
 const secondPrompt: ConversationResponse = { sessionId: 'S001', roundId: 'R002', topic: 'Physical activity', context: 'You mentioned spending time outdoors.', prompt: 'How did spending that afternoon together feel for each of you?' }
 const thirdPrompt: ConversationResponse = { sessionId: 'S001', roundId: 'R003', topic: 'Physical activity', context: 'You mentioned spending time outdoors.', prompt: "What did you learn from hearing each other's experiences?" }
+const fourthPrompt: ConversationResponse = { sessionId: 'S001', roundId: 'R004', topic: 'Physical activity', context: 'You mentioned spending time outdoors.', prompt: 'How could you make family activities enjoyable for everyone?' }
+function roundDebug(round: string): DevelopmentDebug { return { session_id: 'S001', round_id: round, question: `Fictional completed ${round}`, topic: 'Activity', audio_duration_seconds: 2, audio_segment_count: 1, diarization_enabled: false, transcription_status: 'completed', diarization_status: 'disabled', transcript: `Fictional transcript ${round}`, word_count: 3, segments: [], words: [], turns: [], speaker_intervals: [], speaking_duration_per_speaker: {}, word_count_per_speaker: {}, unassigned_word_count: 0, ambiguous_word_count: 0 } }
 
 class MockMediaRecorder {
   static instances: MockMediaRecorder[] = []
@@ -68,7 +74,7 @@ describe('Together conversation privacy and recording cycle', () => {
     const firstDoneButton = screen.getByRole('button', { name: 'Done' })
     await waitFor(() => expect(firstDoneButton).toBeEnabled())
     fireEvent.click(firstDoneButton)
-    expect(await screen.findByRole('button', { name: /Generating your next question/ })).toBeDisabled()
+    expect(await screen.findByRole('button', { name: /Preparing your next question/ })).toBeDisabled()
     expect(MockMediaRecorder.instances[0].state).toBe('inactive')
     await waitFor(() => expect(serviceMocks.submitConversation).toHaveBeenCalledTimes(1))
     resolveSubmission?.(secondPrompt)
@@ -109,11 +115,92 @@ describe('Together conversation privacy and recording cycle', () => {
     const doneButton = screen.getByRole('button', { name: 'Done' })
     await waitFor(() => expect(doneButton).toBeEnabled())
     fireEvent.click(doneButton)
-    expect(await screen.findByRole('button', { name: /Generating your next question/ })).toBeDisabled()
+    expect(await screen.findByRole('button', { name: /Preparing your next question/ })).toBeDisabled()
     fireEvent.click(screen.getByRole('button', { name: 'End Session' }))
     expect(await screen.findByText('Thank you for sharing together.')).toBeInTheDocument()
     resolveSubmission?.(secondPrompt)
     await waitFor(() => expect(screen.queryByText(secondPrompt.prompt)).not.toBeInTheDocument())
     expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps unsent audio in memory for a recoverable retry and keeps the microphone off after failure', async () => {
+    serviceMocks.submitConversation.mockRejectedValueOnce(new Error('service unavailable')).mockResolvedValueOnce(secondPrompt)
+    render(<App />)
+    fireEvent.click(screen.getByRole('button', { name: 'Start Conversation' }))
+    await screen.findByText(firstPrompt.prompt)
+    const doneButton = screen.getByRole('button', { name: 'Done' })
+    await waitFor(() => expect(doneButton).toBeEnabled())
+    fireEvent.click(doneButton)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent("We couldn't prepare the next question. Please try again.")
+    expect(screen.getByRole('button', { name: 'Try Again' })).toBeEnabled()
+    expect(screen.queryByText('Recording conversation')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Try Again' }))
+    expect(await screen.findByText(secondPrompt.prompt)).toBeInTheDocument()
+    expect(serviceMocks.submitConversation).toHaveBeenCalledTimes(2)
+  })
+
+  it('completes three consecutive recording and submission rounds', async () => {
+    serviceMocks.submitConversation.mockResolvedValueOnce(secondPrompt).mockResolvedValueOnce(thirdPrompt).mockResolvedValueOnce(fourthPrompt)
+    render(<App />)
+    fireEvent.click(screen.getByRole('button', { name: 'Start Conversation' }))
+    await screen.findByText(firstPrompt.prompt)
+
+    for (const expectedPrompt of [secondPrompt, thirdPrompt, fourthPrompt]) {
+      const doneButton = screen.getByRole('button', { name: 'Done' })
+      await waitFor(() => expect(doneButton).toBeEnabled())
+      fireEvent.click(doneButton)
+      expect(await screen.findByText(expectedPrompt.prompt)).toBeInTheDocument()
+    }
+
+    expect(serviceMocks.submitConversation).toHaveBeenCalledTimes(3)
+    await screen.findByText('Recording conversation')
+    await waitFor(() => expect(MockMediaRecorder.instances).toHaveLength(4))
+  })
+
+  it('submits separate pause and resume recording segments together', async () => {
+    serviceMocks.submitConversation.mockResolvedValue(secondPrompt)
+    render(<App />)
+    fireEvent.click(screen.getByRole('button', { name: 'Start Conversation' }))
+    await screen.findByText(firstPrompt.prompt)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Pause' })).toBeEnabled())
+
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
+    expect(await screen.findByText('Recording paused.')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Resume' }))
+    await screen.findByText('Recording conversation')
+
+    const doneButton = screen.getByRole('button', { name: 'Done' })
+    await waitFor(() => expect(doneButton).toBeEnabled())
+    fireEvent.click(doneButton)
+    await waitFor(() => expect(serviceMocks.submitConversation).toHaveBeenCalledTimes(1))
+    expect(serviceMocks.submitConversation.mock.calls[0][2]).toHaveLength(2)
+  })
+
+  it('keeps only completed-round debug results, clears them, and never requests inference on tab changes', async () => {
+    serviceMocks.submitConversation.mockResolvedValueOnce({ ...secondPrompt, developmentDebug: roundDebug('R001') }).mockResolvedValueOnce({ ...thirdPrompt, developmentDebug: roundDebug('R002') }).mockResolvedValueOnce({ ...fourthPrompt, developmentDebug: roundDebug('R003') })
+    render(<App />)
+    fireEvent.click(screen.getByRole('button', { name: 'Start Conversation' }))
+    await screen.findByText(firstPrompt.prompt)
+    for (const [next, round] of [[secondPrompt, 'R001'], [thirdPrompt, 'R002'], [fourthPrompt, 'R003']] as const) {
+      const done = screen.getByRole('button', { name: 'Done' })
+      await waitFor(() => expect(done).toBeEnabled())
+      fireEvent.click(done)
+      await screen.findByText(next.prompt)
+      const summary = await screen.findByText(/Developer Panel/)
+      if (!summary.parentElement?.hasAttribute('open')) fireEvent.click(summary)
+      expect(await screen.findByText(`Fictional completed ${round}`)).toBeInTheDocument()
+    }
+    fireEvent.click(screen.getByRole('tab', { name: 'Aggregate Transcript' }))
+    expect(screen.getByText('Fictional transcript R003')).toBeInTheDocument()
+    expect(screen.queryByText('Fictional transcript R001')).not.toBeInTheDocument()
+    expect(serviceMocks.submitConversation).toHaveBeenCalledTimes(3)
+    fireEvent.click(screen.getByRole('button', { name: 'Clear Results' }))
+    expect(screen.queryByText('Fictional transcript R003')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'End Session' }))
+    await screen.findByText('Thank you for sharing together.')
+    fireEvent.click(screen.getByRole('button', { name: 'Return to Home' }))
+    expect(screen.queryByText('Fictional completed R003')).not.toBeInTheDocument()
   })
 })

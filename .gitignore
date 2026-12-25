@@ -1,8 +1,25 @@
 # Dependencies
 frontend/node_modules/
+tools/mini_librispeech/data/
+tools/mini_librispeech/__pycache__/
 
 # Build output
 frontend/dist/
+backend/.venv/
+backend/venv/
+backend/__pycache__/
+backend/.env
+backend/.env.*
+!backend/.env.example
+backend/recordings/
+backend/uploads/
+*.webm
+*.wav
+*.mp3
+*.ogg
+*.m4a
+*.pem
+*.key
 
 # Local environment files and logs
 frontend/.env
@@ -15,3 +32,51 @@ frontend/.env.*
 .vscode/
 .idea/
 .DS_Store
+
+# Local Python environments, caches, and test artifacts at any depth
+.venv/
+.venv-*/
+__pycache__/
+.pytest_cache/
+/backend-test-cache/
+*.py[cod]
+
+# Secrets and local environment files (example templates remain trackable)
+.env
+.env.*
+!.env.example
+*.p12
+*.pfx
+
+# Downloaded models and caches; application schemas in backend/models stay trackable
+.cache/huggingface/
+huggingface/hub/
+*.ckpt
+*.safetensors
+*.pt
+*.pth
+*.onnx
+*.gguf
+**/models/**/*.bin
+# Embedding arrays and generated numerical artifacts require explicit review.
+*.npy
+*.npz
+*.flac
+*.aac
+*.opus
+*.mp4
+*.aiff
+*.srt
+*.vtt
+
+# Generated benchmark data and transcripts; do not ignore source or frozen policy
+/phase_7_9c_results/
+/phase_7_9d_output/
+/phase_7_9d2_output/
+/PHASE_7_9B_CALIBRATION_SCORES.json
+/PHASE_7_9B_EVALUATION_SCORES.json
+# Original frozen policy includes a machine-specific path; preserve it locally.
+/PHASE_7_9B_FROZEN_CONFIG.json
+/PHASE_7_9C_PER_ROUND.csv
+/PHASE_7_9D_TRANSCRIPTION_REPORT.md
+/backend/benchmarks/benchmark_results.csv

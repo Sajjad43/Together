@@ -1,0 +1,48 @@
+# Virtual environments
+.venv/
+.venv-stt/
+.venv-diarization/
+diarization/models/
+diarization/test_audio/enrollment/*
+!diarization/test_audio/enrollment/.gitkeep
+diarization/embeddings/
+benchmarks/test_audio/**
+!benchmarks/test_audio/**/
+!benchmarks/test_audio/**/.gitkeep
+diarization/**/*.npy
+diarization/**/*.npz
+venv/
+
+# Python cache, test output, and local tooling
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Research recordings and temporary audio
+recordings/
+uploads/
+*.webm
+*.wav
+*.mp3
+*.ogg
+*.m4a
+
+# Isolated local transcription workspace
+transcription/models/
+transcription/.cache/
+transcription/tmp/
+transcription/output/
+transcription/test_audio/*
+!transcription/test_audio/.gitkeep
+*.srt
+*.vtt
+*.tsv

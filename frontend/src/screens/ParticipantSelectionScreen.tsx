@@ -1,0 +1,5 @@
+import { UsersRound } from 'lucide-react'
+
+export function ParticipantSelectionScreen({ count, max, onSelect, onContinue, onBack }: { count: number; max: number; onSelect: (count: number) => void; onContinue: () => void; onBack: () => void }) {
+  return <section className="enrollment-page" aria-labelledby="selection-title"><p className="eyebrow">Getting ready together</p><h1 id="selection-title">Who is joining today?</h1><p className="enrollment-description">Select the number of family members participating in today's conversation.</p><div className="enrollment-options" role="group" aria-label="Number of participants">{Array.from({ length: max - 1 }, (_, index) => index + 2).map((number) => <button type="button" key={number} aria-pressed={count === number} className="enrollment-option" onClick={() => onSelect(number)}><UsersRound aria-hidden="true" size={30} /><span>{number} people</span></button>)}</div><div className="enrollment-actions"><button className="button button--quiet" onClick={onBack}>Back</button><button className="button button--start" onClick={onContinue}>Continue</button></div></section>
+}
