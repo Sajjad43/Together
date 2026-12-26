@@ -1,0 +1,17 @@
+# Dependency management
+
+The current environments are separate and were not changed or reinstalled during Step 7.9F.4. The observed interpreter is **Python 3.12.10 on Windows**, and the diarization PyTorch package is **2.16.0+cpu**. The observed frontend uses Node 24.7.0 and npm 11.5.1. These observations are not a claim of Linux, GPU or clean-environment compatibility.
+
+| Environment | Direct manifest | Observed full version-only snapshot | Notes |
+|---|---|---|---|
+| `backend/.venv` | `backend/requirements.txt` | `backend/requirements-snapshot-main-windows-cpu.txt` | `python-dotenv==1.2.4` is now explicit because `main.py` imports it. Existing FastAPI/Uvicorn ranges and PyAV 12.3.0 remain. |
+| `backend/.venv-stt` | `backend/requirements-stt-direct.txt` | `backend/requirements-snapshot-stt-windows-cpu.txt` | Existing `backend/transcription/requirements-stt.txt` is retained; it contains many pinned transitive packages and is not a clean portable lock. Faster-Whisper 1.2.1, CTranslate2 4.9.4 and PyAV 18.1.1 were observed. |
+| `backend/.venv-diarization` | `backend/requirements-diarization-cpu.txt` | `backend/requirements-snapshot-diarization-windows-cpu.txt` | Community-1 and bundled WeSpeaker use the same environment. Observed PyTorch 2.16.0+cpu, torchaudio 2.11.1+cpu, torchcodec 1.0.0, PyAV 19.1.0 and pyannote-audio 4.2.0. Version compatibility must be revalidated for any new environment. |
+| Main backend tests | `backend/requirements-development.txt` | Included in main snapshot | Main has pytest 8.4.2; the observed STT environment has pytest 9.2.0. The diarization environment does not have pytest; its lightweight tests can use unittest. |
+| Frontend | `frontend/package.json` and `frontend/package-lock.json` | npm lock file | Recreate `node_modules` for the target platform; do not copy it as a portable artifact. |
+
+The three snapshots are reviewed **installed package version inventories**, not hash-locked dependency resolutions or a promise that those wheels can still be obtained. They contain no local paths, package-index URLs or credentials. Standard Python package distribution uses [PyPI](https://pypi.org/); CPU-specific PyTorch wheels may require the [official PyTorch CPU package source](https://pytorch.org/get-started/locally/). Confirm the appropriate index, availability, package licenses and exact compatible builds for the target platform before installing. Do not paste private indexes or credentials into manifests. The different PyAV pins are intentional separate-environment observations; Faster-Whisper 1.2.1's existing requirements note an incompatibility with PyAV 19. No global dependency consolidation was attempted.
+
+All three current environments reported **“No broken requirements found”** from `pip check`. That checks installed metadata, not actual model loading, CUDA support, binary ABI compatibility or a fresh installation. A clean build from the direct files or snapshots was **not** attempted and remains unverified. `pytest` and `httpx` remain in the existing main requirements as well as the development manifest to avoid changing the current setup.
+
+Model assets and their access/licensing requirements are separate from Python packages; see [MODEL_ASSET_INVENTORY.md](MODEL_ASSET_INVENTORY.md). Do not commit virtual environments, cached models, downloads, local env files, tokens or benchmark data. The original experimental policy must be supplied separately for public profile C.

@@ -1,0 +1,9 @@
+# Direct dependencies observed for the Windows Python 3.12 CPU transcription service.
+# The resolved snapshot and clean-install limitations are documented separately.
+faster-whisper==1.2.1
+ctranslate2==4.9.4
+av==18.1.1
+numpy==2.5.5
+fastapi==0.168.4
+uvicorn[standard]==0.58.0
+python-multipart==0.0.37

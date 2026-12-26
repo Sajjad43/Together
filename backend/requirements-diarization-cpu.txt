@@ -1,0 +1,10 @@
+# Direct dependencies observed in the existing Windows Python 3.12 CPU environment.
+# See docs/DEPENDENCY_MANAGEMENT.md before attempting a clean install.
+pyannote-audio==4.2.0
+torch==2.16.0+cpu
+torchaudio==2.11.1+cpu
+torchcodec==1.0.0
+numpy==2.5.5
+scipy==1.18.1
+av==19.1.0
+psutil==7.2.2

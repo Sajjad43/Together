@@ -21,6 +21,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('stage', choices=['calibration', 'evaluation'])
     args = parser.parse_args()
+    if args.stage == 'evaluation' and not CONFIG.is_file():
+        raise SystemExit('Original frozen configuration is missing; provide the original artifact, not the example.')
     import numpy as np
     import psutil
     import torch

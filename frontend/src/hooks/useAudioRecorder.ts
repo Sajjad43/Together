@@ -33,7 +33,9 @@ export function useAudioRecorder() {
     try { recorder = preferredMimeType ? new MediaRecorder(stream, { mimeType: preferredMimeType }) : new MediaRecorder(stream) }
     catch { setState('error'); setErrorMessage('Audio recording could not be started with this microphone stream.'); return false }
 
-    recorder.ondataavailable = (event) => { if (event.data.size > 0) chunksRef.current.push(event.data) }
+    recorder.ondataavailable = (event) => {
+      if (recorderRef.current === recorder && stopModeRef.current !== 'discard' && event.data.size > 0) chunksRef.current.push(event.data)
+    }
     recorder.onstop = () => {
       if (recorderRef.current !== recorder) return
       const mode = stopModeRef.current

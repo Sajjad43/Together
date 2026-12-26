@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import math
 import ipaddress
 import re
 from dataclasses import dataclass
@@ -12,6 +13,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from services.audio_validation import ValidatedAudioFile
+from services.config_values import boolean
 
 
 class TranscriptionClientError(RuntimeError):
@@ -67,7 +69,7 @@ class TranscriptionResult:
 
 
 def transcription_enabled() -> bool:
-    return os.getenv("TRANSCRIPTION_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"}
+    return boolean('TRANSCRIPTION_ENABLED')
 
 
 def development_transcript_debug_enabled() -> bool:
@@ -82,7 +84,7 @@ def _timeout_seconds() -> float:
         timeout = float(os.getenv("TRANSCRIPTION_TIMEOUT_SECONDS", "120"))
     except ValueError as error:
         raise TranscriptionUnavailableError("The transcription timeout configuration is invalid.") from error
-    if timeout <= 0:
+    if not math.isfinite(timeout) or timeout <= 0:
         raise TranscriptionUnavailableError("The transcription timeout configuration must be positive.")
     return timeout
 

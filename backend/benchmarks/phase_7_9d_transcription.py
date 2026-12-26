@@ -27,6 +27,13 @@ PRED = BASE / 'phase_7_9c_results'
 def sha(path): return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def require_public_round(path):
+    # These scripts persist transcripts: reject substituted or private audio.
+    from services.public_audio_testing import ROUND_HASHES
+    if sha(path) not in ROUND_HASHES:
+        raise ValueError('Only allowlisted public benchmark audio may be exported.')
+
+
 def save(path, value):
     temp = path.with_suffix('.tmp')
     temp.write_text(json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False), encoding='utf-8')
@@ -44,6 +51,7 @@ def transcribe():
     for i in range(1, 12):
         name = f'round_{i:02}'
         path = ROOT / 'audio' / f'{name}.wav'
+        require_public_round(path)
         dest = OUT / f'{name}_whisper.json'
         if dest.exists():
             prior = json.loads(dest.read_text(encoding='utf-8'))
@@ -68,6 +76,7 @@ async def transcribe_service():
             raise RuntimeError('Unexpected local transcription service configuration')
         for i in range(1, 12):
             name = f'round_{i:02}'; path = ROOT / 'audio' / f'{name}.wav'; dest = OUT / f'{name}_whisper.json'
+            require_public_round(path)
             if dest.exists():
                 if json.loads(dest.read_text(encoding='utf-8'))['audio_sha256'] != sha(path): raise ValueError('Audio changed')
                 print(f'{name}: existing transcript', flush=True); continue
@@ -122,6 +131,7 @@ async def integrate():
             id_to_name[p.participant_id] = name
         for i in range(1, 12):
             name = f'round_{i:02}'; path = ROOT / 'audio' / f'{name}.wav'
+            require_public_round(path)
             source = json.loads((OUT / f'{name}_whisper.json').read_text(encoding='utf-8'))
             previous = json.loads((PRED / f'{name}_A.json').read_text(encoding='utf-8'))
             if source['audio_sha256'] != sha(path) or previous['audio_sha256'] != sha(path) or previous['config_sha256'] != sha(CONFIG) or previous['status'] != 'ok':
@@ -183,6 +193,7 @@ def evaluate():
     rows = []
     for i in range(1, 12):
         name = f'round_{i:02}'
+        require_public_round(ROOT / 'audio' / f'{name}.wav')
         source = json.loads((OUT / f'{name}_whisper.json').read_text(encoding='utf-8'))
         result = json.loads((OUT / f'{name}_integrated.json').read_text(encoding='utf-8'))
         # Existing fresh results may contain process_round's display-oriented
@@ -275,6 +286,7 @@ def check_reference_text():
         return prev[-1]
     reports = []
     for i in range(1, 12):
+        require_public_round(ROOT / 'audio' / f'round_{i:02}.wav')
         name=f'round_{i:02}'; ref=json.loads((ROOT/'references'/f'{name}.json').read_text(encoding='utf-8'))
         waveform, rate = read_pcm(ROOT/'audio'/f'{name}.wav')
         entries=[]
@@ -370,6 +382,8 @@ def write_report():
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(); parser.add_argument('stage', choices=['transcribe', 'transcribe-service', 'integrate', 'evaluate', 'check-reference-text', 'report']); args = parser.parse_args()
+    if args.stage in ('integrate', 'evaluate') and not CONFIG.is_file():
+        raise SystemExit('Original frozen configuration is missing; provide the original artifact, not the example.')
     if args.stage == 'transcribe': transcribe()
     elif args.stage == 'transcribe-service': asyncio.run(transcribe_service())
     elif args.stage == 'integrate': asyncio.run(integrate())

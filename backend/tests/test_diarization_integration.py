@@ -6,7 +6,7 @@ from pathlib import Path
 
 import httpx
 import pytest
-from fastapi.testclient import TestClient
+from tests.authenticated_client import AuthenticatedClient as TestClient
 
 from main import app
 from routes import conversation as route
@@ -203,13 +203,15 @@ def test_end_session_cancels_processing_and_cleans_files(monkeypatch):
         monkeypatch.setattr(route.transcription_client, 'transcribe', transcribe)
         monkeypatch.setattr(processing, 'diarize', blocked)
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
-            first = (await client.post('/api/session/start')).json()
-            args = {'data': {'session_id': first['session_id'], 'round_id': first['round_id']}, 'files': [('audio_segments', ('x.wav', valid_wav_bytes(), 'audio/wav'))]}
+            started = await client.post('/api/session/start')
+            first = started.json()
+            token = started.headers['x-voice-session-token']
+            args = {'headers': {'X-Voice-Session-Token': token}, 'data': {'session_id': first['session_id'], 'round_id': first['round_id']}, 'files': [('audio_segments', ('x.wav', valid_wav_bytes(), 'audio/wav'))]}
             pending = asyncio.create_task(client.post('/api/conversation/reflect', **args))
             await asyncio.wait_for(entered.wait(), 5)
             duplicate = await client.post('/api/conversation/reflect', **args)
             assert duplicate.status_code == 409
-            ended = await client.post('/api/session/end', json={'session_id': first['session_id']})
+            ended = await client.post('/api/session/end', headers={'X-Voice-Session-Token': token}, json={'session_id': first['session_id']})
             assert ended.status_code == 204
             response = await asyncio.wait_for(pending, 5)
             assert response.status_code == 410

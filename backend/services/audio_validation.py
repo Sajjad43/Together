@@ -1,11 +1,11 @@
 import hashlib
+import os
 import shutil
 import tempfile
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import AsyncIterator
-from uuid import uuid4
 
 import av
 from fastapi import HTTPException, UploadFile, status
@@ -45,8 +45,15 @@ class TemporaryAudioValidator:
     async def validated_files(self, session_id: str, uploads: list[UploadFile]) -> AsyncIterator[list[ValidatedAudioFile]]:
         """Yield valid temporary files, then delete them after the caller finishes using them."""
         safe_session_directory = hashlib.sha256(session_id.encode("utf-8")).hexdigest()
-        request_directory = Path(tempfile.gettempdir()) / "together-audio" / safe_session_directory / uuid4().hex
-        request_directory.mkdir(parents=True, exist_ok=True)
+        root = Path(tempfile.gettempdir()) / "together-audio"
+        root.mkdir(mode=0o700, exist_ok=True)
+        if root.is_symlink() or getattr(root, 'is_junction', lambda: False)():
+            raise RuntimeError('Audio temporary directory must not be a link.')
+        session_directory = root / safe_session_directory
+        session_directory.mkdir(mode=0o700, exist_ok=True)
+        if session_directory.is_symlink() or getattr(session_directory, 'is_junction', lambda: False)():
+            raise RuntimeError('Audio temporary directory must not be a link.')
+        request_directory = Path(tempfile.mkdtemp(prefix='request-', dir=session_directory))
         total_bytes = 0
         validated_files: list[ValidatedAudioFile] = []
         try:
@@ -72,11 +79,10 @@ class TemporaryAudioValidator:
             return [ValidatedAudioSegment(format_name=file.format_name, size_bytes=file.size_bytes) for file in validated_files]
 
     async def _copy_with_limits(self, upload: UploadFile, directory: Path, index: int, current_total: int) -> tuple[Path, int]:
-        filename = Path(upload.filename or "segment").name
-        temporary_path = directory / f"{index}-{filename}"
+        temporary_path = directory / f"segment-{index}"
         size_bytes = 0
         try:
-            with temporary_path.open("wb") as destination:
+            with os.fdopen(os.open(temporary_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'wb') as destination:
                 while chunk := await upload.read(CHUNK_SIZE):
                     size_bytes += len(chunk)
                     if size_bytes > MAX_SEGMENT_BYTES or current_total + size_bytes > MAX_TOTAL_BYTES:

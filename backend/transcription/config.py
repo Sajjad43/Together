@@ -6,6 +6,7 @@ import ctypes
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from services.config_values import boolean
 
 BACKEND_DIRECTORY = Path(__file__).resolve().parents[1]
 DEFAULT_MODEL_CACHE = BACKEND_DIRECTORY / "transcription" / "models"
@@ -23,10 +24,10 @@ class ConfigurationError(ValueError):
 
 
 def word_timestamps_enabled() -> bool:
-    value = os.getenv("WORD_TIMESTAMPS_ENABLED", "true").strip().lower()
-    if value not in {"true", "false", "1", "0", "yes", "no"}:
-        raise ConfigurationError("WORD_TIMESTAMPS_ENABLED must be true or false.")
-    return value in {"true", "1", "yes"}
+    try:
+        return boolean('WORD_TIMESTAMPS_ENABLED', 'true')
+    except ValueError:
+        raise ConfigurationError('WORD_TIMESTAMPS_ENABLED must be a boolean.') from None
 
 
 @dataclass(frozen=True)

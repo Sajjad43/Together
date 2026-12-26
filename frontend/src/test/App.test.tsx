@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ConversationResponse, DevelopmentDebug } from '../types/conversation'
+import { ConversationServiceError } from '../services/apiConversationService'
 
 const serviceMocks = vi.hoisted(() => {
   // These regression tests cover the existing conversation path only.
@@ -19,7 +20,7 @@ vi.mock('../services/conversationService', () => ({
 
 import App from '../App'
 
-const firstPrompt: ConversationResponse = { sessionId: 'S001', roundId: 'R001', topic: 'Physical activity', context: 'Your family was more active on Saturday than on other days this week.', prompt: 'What was different about Saturday for each of you?' }
+const firstPrompt: ConversationResponse = { sessionId: 'S001', voiceAccessToken: 'fictional-session-token', roundId: 'R001', topic: 'Physical activity', context: 'Your family was more active on Saturday than on other days this week.', prompt: 'What was different about Saturday for each of you?' }
 const secondPrompt: ConversationResponse = { sessionId: 'S001', roundId: 'R002', topic: 'Physical activity', context: 'You mentioned spending time outdoors.', prompt: 'How did spending that afternoon together feel for each of you?' }
 const thirdPrompt: ConversationResponse = { sessionId: 'S001', roundId: 'R003', topic: 'Physical activity', context: 'You mentioned spending time outdoors.', prompt: "What did you learn from hearing each other's experiences?" }
 const fourthPrompt: ConversationResponse = { sessionId: 'S001', roundId: 'R004', topic: 'Physical activity', context: 'You mentioned spending time outdoors.', prompt: 'How could you make family activities enjoyable for everyone?' }
@@ -60,6 +61,14 @@ describe('Together conversation privacy and recording cycle', () => {
     serviceMocks.endSession.mockResolvedValue(undefined)
   })
 
+  it('shows a safe error on the welcome screen when session authorization cannot start', async () => {
+    serviceMocks.startSession.mockRejectedValueOnce(new ConversationServiceError(403, 'authorization'))
+    render(<App />)
+    fireEvent.click(screen.getByRole('button', { name: 'Start Conversation' }))
+    expect(await screen.findByText('We could not start the session. Please try again.')).toBeInTheDocument()
+    expect(navigator.mediaDevices.getUserMedia).not.toHaveBeenCalled()
+  })
+
   it('runs start, record, done, pause, resume, discard, skip, and end as one safe cycle', async () => {
     let resolveSubmission: ((response: ConversationResponse) => void) | undefined
     serviceMocks.submitConversation.mockImplementation(() => new Promise<ConversationResponse>((resolve) => { resolveSubmission = resolve }))
@@ -79,7 +88,7 @@ describe('Together conversation privacy and recording cycle', () => {
     await waitFor(() => expect(serviceMocks.submitConversation).toHaveBeenCalledTimes(1))
     resolveSubmission?.(secondPrompt)
     expect(await screen.findByText(secondPrompt.prompt)).toBeInTheDocument()
-    expect(serviceMocks.submitConversation).toHaveBeenCalledWith('S001', 'R001', expect.any(Array), expect.objectContaining({ requestId: expect.stringContaining('R001:') }))
+    expect(serviceMocks.submitConversation).toHaveBeenCalledWith('S001', 'R001', expect.any(Array), expect.objectContaining({ requestId: expect.stringContaining('R001:'), voiceAccessToken: 'fictional-session-token' }))
 
     const pauseButton = screen.getByRole('button', { name: 'Pause' })
     await waitFor(() => expect(pauseButton).toBeEnabled())
@@ -97,13 +106,15 @@ describe('Together conversation privacy and recording cycle', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Discard recording' }))
     expect(await screen.findByText('Recording paused.')).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Skip Question' }))
+    const skip = screen.getByRole('button', { name: 'Skip Question' })
+    await waitFor(() => expect(skip).toBeEnabled())
+    fireEvent.click(skip)
     expect(await screen.findByText(thirdPrompt.prompt)).toBeInTheDocument()
-    expect(serviceMocks.skipQuestion).toHaveBeenCalledWith('S001', 'R002', expect.objectContaining({ requestId: expect.stringContaining('R002:') }))
+    expect(serviceMocks.skipQuestion).toHaveBeenCalledWith('S001', 'R002', expect.objectContaining({ requestId: expect.stringContaining('R002:'), voiceAccessToken: 'fictional-session-token' }))
 
     fireEvent.click(screen.getByRole('button', { name: 'End Session' }))
     expect(await screen.findByText('Thank you for sharing together.')).toBeInTheDocument()
-    expect(serviceMocks.endSession).toHaveBeenCalledWith('S001', expect.any(Object))
+    expect(serviceMocks.endSession).toHaveBeenCalledWith('S001', expect.objectContaining({ voiceAccessToken: 'fictional-session-token' }))
   })
 
   it('ignores a late backend response after ending a session', async () => {
@@ -132,13 +143,94 @@ describe('Together conversation privacy and recording cycle', () => {
     await waitFor(() => expect(doneButton).toBeEnabled())
     fireEvent.click(doneButton)
 
-    expect(await screen.findByRole('alert')).toHaveTextContent("We couldn't prepare the next question. Please try again.")
+    expect(await screen.findByRole('alert')).toHaveTextContent('The conversation may still be processing. Please try again.')
     expect(screen.getByRole('button', { name: 'Try Again' })).toBeEnabled()
     expect(screen.queryByText('Recording conversation')).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Try Again' }))
     expect(await screen.findByText(secondPrompt.prompt)).toBeInTheDocument()
     expect(serviceMocks.submitConversation).toHaveBeenCalledTimes(2)
+    expect(serviceMocks.submitConversation.mock.calls[0][3].requestId).toBe(serviceMocks.submitConversation.mock.calls[1][3].requestId)
+    expect(serviceMocks.submitConversation.mock.calls[0][2]).toEqual(serviceMocks.submitConversation.mock.calls[1][2])
+  })
+
+  it('prevents rapid duplicate submissions while processing', async () => {
+    let resolveSubmission: ((response: ConversationResponse) => void) | undefined
+    serviceMocks.submitConversation.mockImplementationOnce(() => new Promise((resolve) => { resolveSubmission = resolve }))
+    render(<App />)
+    fireEvent.click(screen.getByRole('button', { name: 'Start Conversation' }))
+    await screen.findByText('Recording conversation')
+    const done = screen.getByRole('button', { name: 'Done' })
+    await waitFor(() => expect(done).toBeEnabled())
+    fireEvent.click(done); fireEvent.click(done)
+    await waitFor(() => expect(serviceMocks.submitConversation).toHaveBeenCalledTimes(1))
+    expect(streams[0].getTracks()[0].stop).toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'End Session' })).toBeEnabled()
+    resolveSubmission?.(secondPrompt)
+    await screen.findByText(secondPrompt.prompt)
+  })
+
+  it('allows skipping or recording again after a controlled processing failure', async () => {
+    serviceMocks.submitConversation.mockRejectedValueOnce(new ConversationServiceError(503, 'unavailable'))
+    serviceMocks.skipQuestion.mockResolvedValueOnce(secondPrompt)
+    render(<App />)
+    fireEvent.click(screen.getByRole('button', { name: 'Start Conversation' }))
+    await screen.findByText('Recording conversation')
+    const done = screen.getByRole('button', { name: 'Done' })
+    await waitFor(() => expect(done).toBeEnabled()); fireEvent.click(done)
+    await screen.findByRole('alert')
+    expect(screen.getByRole('button', { name: 'Record Again' })).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Skip Question' }))
+    await screen.findByText(secondPrompt.prompt)
+    expect(serviceMocks.skipQuestion).toHaveBeenCalledTimes(1)
+    expect(serviceMocks.submitConversation.mock.calls[0][3].requestId).not.toBe(serviceMocks.skipQuestion.mock.calls[0][2].requestId)
+  })
+
+  it('retries an uncertain skip with the same request ID', async () => {
+    serviceMocks.skipQuestion.mockRejectedValueOnce(new Error('network interrupted')).mockResolvedValueOnce(secondPrompt)
+    render(<App />)
+    fireEvent.click(screen.getByRole('button', { name: 'Start Conversation' }))
+    await screen.findByText('Recording conversation')
+    const skip = screen.getByRole('button', { name: 'Skip Question' })
+    await waitFor(() => expect(skip).toBeEnabled())
+    fireEvent.click(skip)
+    await screen.findByRole('alert')
+    expect(screen.queryByRole('button', { name: 'Record Again' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Try Again' }))
+    await screen.findByText(secondPrompt.prompt)
+    expect(serviceMocks.skipQuestion.mock.calls[0][2].requestId).toBe(serviceMocks.skipQuestion.mock.calls[1][2].requestId)
+  })
+
+  it('records again after a controlled failure with a new logical request', async () => {
+    serviceMocks.submitConversation.mockRejectedValueOnce(new ConversationServiceError(503, 'unavailable')).mockResolvedValueOnce(secondPrompt)
+    render(<App />)
+    fireEvent.click(screen.getByRole('button', { name: 'Start Conversation' }))
+    await screen.findByText('Recording conversation')
+    let done = screen.getByRole('button', { name: 'Done' })
+    await waitFor(() => expect(done).toBeEnabled()); fireEvent.click(done)
+    await screen.findByRole('alert')
+    fireEvent.click(screen.getByRole('button', { name: 'Record Again' }))
+    await screen.findByText('Recording conversation')
+    done = screen.getByRole('button', { name: 'Done' })
+    await waitFor(() => expect(done).toBeEnabled()); fireEvent.click(done)
+    await screen.findByText(secondPrompt.prompt)
+    expect(serviceMocks.submitConversation.mock.calls[0][3].requestId).not.toBe(serviceMocks.submitConversation.mock.calls[1][3].requestId)
+  })
+
+  it('does not roll back or restart recording when a stale response arrives', async () => {
+    serviceMocks.submitConversation.mockResolvedValueOnce(secondPrompt).mockResolvedValueOnce(firstPrompt)
+    render(<App />)
+    fireEvent.click(screen.getByRole('button', { name: 'Start Conversation' }))
+    await screen.findByText('Recording conversation')
+    let done = screen.getByRole('button', { name: 'Done' })
+    await waitFor(() => expect(done).toBeEnabled()); fireEvent.click(done)
+    await screen.findByText(secondPrompt.prompt)
+    done = screen.getByRole('button', { name: 'Done' })
+    await waitFor(() => expect(done).toBeEnabled()); fireEvent.click(done)
+    await screen.findByRole('alert')
+    expect(screen.getByText(secondPrompt.prompt)).toBeInTheDocument()
+    expect(screen.queryByText(firstPrompt.prompt)).not.toBeInTheDocument()
+    expect(screen.queryByText('Recording conversation')).not.toBeInTheDocument()
   })
 
   it('completes three consecutive recording and submission rounds', async () => {
@@ -157,6 +249,29 @@ describe('Together conversation privacy and recording cycle', () => {
     expect(serviceMocks.submitConversation).toHaveBeenCalledTimes(3)
     await screen.findByText('Recording conversation')
     await waitFor(() => expect(MockMediaRecorder.instances).toHaveLength(4))
+  })
+
+  it('explains an expired session and allows ending it without exposing the credential', async () => {
+    serviceMocks.submitConversation.mockRejectedValueOnce(new ConversationServiceError(403, 'authorization'))
+    render(<App />)
+    fireEvent.click(screen.getByRole('button', { name: 'Start Conversation' }))
+    await screen.findByText('Recording conversation')
+    const done = screen.getByRole('button', { name: 'Done' })
+    await waitFor(() => expect(done).toBeEnabled())
+    fireEvent.click(done)
+    expect((await screen.findAllByText('Your session is no longer available. Please start a new session.')).length).toBeGreaterThan(0)
+    expect(screen.queryByText('fictional-session-token')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'End Session' }))
+    await screen.findByText('Thank you for sharing together.')
+    expect(serviceMocks.endSession).toHaveBeenCalledWith('S001', expect.objectContaining({ voiceAccessToken: 'fictional-session-token' }))
+    serviceMocks.startSession.mockResolvedValueOnce({ ...firstPrompt, sessionId: 'S002', voiceAccessToken: 'new-fictional-token' })
+    fireEvent.click(screen.getByRole('button', { name: 'Return to Home' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Start Conversation' }))
+    await screen.findByText('Recording conversation')
+    const newDone = screen.getByRole('button', { name: 'Done' })
+    await waitFor(() => expect(newDone).toBeEnabled())
+    fireEvent.click(newDone)
+    await waitFor(() => expect(serviceMocks.submitConversation).toHaveBeenLastCalledWith('S002', 'R001', expect.any(Array), expect.objectContaining({ voiceAccessToken: 'new-fictional-token' })))
   })
 
   it('submits separate pause and resume recording segments together', async () => {

@@ -11,6 +11,7 @@ from routes.conversation import router as conversation_router
 from routes.voice import router as voice_router
 from services.voice_worker_client import voice_worker
 from services.session_service import session_service
+from services.privacy_headers import NoStoreMiddleware
 
 # Development-only values such as the loopback transcription URL stay in the
 # ignored backend/.env file rather than source control.
@@ -58,6 +59,7 @@ app = FastAPI(
     version="0.1.0",
     lifespan=lifespan,
 )
+app.add_middleware(NoStoreMiddleware, paths=('/api/',))
 
 # Allows the Vite development server to call this backend during local development.
 app.add_middleware(
@@ -66,7 +68,7 @@ app.add_middleware(
     allow_credentials=False,
     allow_methods=["GET", "POST", "PATCH", "DELETE"],
     allow_headers=["Content-Type", "X-Session-ID", "X-Voice-Session-Token"],
-    expose_headers=["X-Voice-Session-Token"],
+    expose_headers=["X-Voice-Session-Token", "X-Together-Retry-State"],
 )
 
 app.include_router(health_router)

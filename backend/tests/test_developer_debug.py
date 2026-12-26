@@ -1,5 +1,5 @@
 import pytest
-from fastapi.testclient import TestClient
+from tests.authenticated_client import AuthenticatedClient as TestClient
 
 from main import app
 from routes import conversation as route

@@ -1,0 +1,3 @@
+# Main backend test tools; diarization uses unittest in the observed environment.
+pytest==8.4.2
+httpx==0.29.0

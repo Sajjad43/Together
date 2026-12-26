@@ -8,6 +8,7 @@ import { useConversation } from './hooks/useConversation'
 import { useMicrophone } from './hooks/useMicrophone'
 import { conversationService } from './services/conversationService'
 import { ConversationServiceError } from './services/apiConversationService'
+import { createRequestId } from './services/requestId'
 import { ConversationScreen } from './screens/ConversationScreen'
 import { EndScreen } from './screens/EndScreen'
 import { WelcomeScreen } from './screens/WelcomeScreen'
@@ -41,14 +42,18 @@ function App() {
   const isFinalizingRef = useRef(false)
   const resumeAppendRef = useRef(false)
   const requestIdRef = useRef(0)
+  const actionRef = useRef<{ id: string; roundId: string; kind: 'reflect' | 'skip' } | null>(null)
   const requestControllerRef = useRef<AbortController | null>(null)
   const sessionIdRef = useRef<string | null>(null)
+  const sessionTokenRef = useRef<string | null>(null)
   const preparedSessionRef = useRef<ConversationResponse | null>(null)
   const [isFinalizing, setIsFinalizing] = useState(false)
   const [isDiscardDialogOpen, setIsDiscardDialogOpen] = useState(false)
   const [lastRecording, setLastRecording] = useState<CompletedRecording | null>(null)
   const [pendingSegments, setPendingSegments] = useState<CompletedRecording[]>([])
   const [processingError, setProcessingError] = useState<string | null>(null)
+  const [sessionUnavailable, setSessionUnavailable] = useState(false)
+  const [uncertainOutcome, setUncertainOutcome] = useState(false)
   const [developmentDebug, setDevelopmentDebug] = useState<DevelopmentDebug | null>(null)
   const [debugPhase, setDebugPhase] = useState<'idle' | 'processing' | 'error'>('idle')
   const [showEnrollment, setShowEnrollment] = useState(false)
@@ -57,9 +62,9 @@ function App() {
   const debugStartedRef = useRef<number | null>(null)
 
   const familyFriendlyError = (error: unknown) => {
+    if (error instanceof ConversationServiceError && error.code === 'authorization') return 'Your session is no longer available. Please start a new session.'
     if (error instanceof ConversationServiceError && error.code === 'no_speech') return "We couldn't hear a conversation. Would you like to try again?"
-    if (error instanceof DOMException && error.name === 'TimeoutError') return "We couldn't prepare the next question. Please try again."
-    return "We couldn't prepare the next question. Please try again."
+    return "We couldn't process your conversation. You can try again or continue with another question."
   }
 
   useEffect(() => {
@@ -90,7 +95,16 @@ function App() {
     return () => document.removeEventListener('visibilitychange', pauseForBackgrounding)
   }, [pauseDiscussion, pauseRecording, status])
 
-  useEffect(() => () => requestControllerRef.current?.abort(), [])
+  useEffect(() => () => {
+    requestControllerRef.current?.abort()
+    requestControllerRef.current = null
+    sessionActiveRef.current = false
+    requestIdRef.current += 1
+    actionRef.current = null
+    sessionIdRef.current = null
+    sessionTokenRef.current = null
+    preparedSessionRef.current = null
+  }, [])
 
   const startConversation = async (withEnrollment = false) => {
     if (isStartingRef.current) return
@@ -99,6 +113,9 @@ function App() {
     setSessionStartError(null)
     sessionActiveRef.current = true
     requestIdRef.current += 1
+    actionRef.current = null
+    setSessionUnavailable(false)
+    setUncertainOutcome(false)
     resumeAppendRef.current = false
     setLastRecording(null)
     setDevelopmentDebug(null)
@@ -109,30 +126,30 @@ function App() {
       const response = await conversationService.startSession({ signal: controller.signal, requestId: `session-start-${requestIdRef.current}` })
       if (!sessionActiveRef.current || controller.signal.aborted) return
       sessionIdRef.current = response.sessionId
+      sessionTokenRef.current = response.voiceAccessToken ?? null
+      if (!mockApi && !response.voiceAccessToken) {
+        sessionIdRef.current = null
+        sessionActiveRef.current = false
+        setSessionStartError('We could not start the session. Please try again.')
+        return
+      }
       if (withEnrollment) {
-        if (!mockApi && !response.voiceAccessToken) {
-          void conversationService.endSession(response.sessionId).catch(() => undefined)
-          sessionIdRef.current = null
-          sessionActiveRef.current = false
-          setSessionStartError('Voice setup is unavailable. Please check that the backend is running and try again.')
-          return
-        }
         preparedSessionRef.current = response
         setShowEnrollment(true)
       } else conversation.startConversation(response)
     } catch (error) {
       if (!(error instanceof DOMException && error.name === 'AbortError')) {
-        if (withEnrollment) setSessionStartError('We could not start the session. Please try again.')
-        else conversation.reportError()
+        setSessionStartError('We could not start the session. Please try again.')
       }
       sessionActiveRef.current = false
+      sessionTokenRef.current = null
     } finally {
       isStartingRef.current = false
       setPreparingSession(false)
     }
   }
 
-  const requestFollowingPrompt = async (audioSegments: CompletedRecording[], isSkip: boolean) => {
+  const requestFollowingPrompt = async (audioSegments: CompletedRecording[], isSkip: boolean, logicalId: string) => {
     const sessionId = sessionIdRef.current
     const roundId = conversation.roundId
     if (!sessionId || !roundId) { conversation.reportError(); return }
@@ -142,9 +159,14 @@ function App() {
     requestControllerRef.current = controller
     try {
       const nextPrompt = isSkip
-        ? await conversationService.skipQuestion(sessionId, roundId, { signal: controller.signal, requestId: `${roundId}:${requestId}` })
-        : await conversationService.submitConversation(sessionId, roundId, audioSegments, { signal: controller.signal, requestId: `${roundId}:${requestId}` })
+        ? await conversationService.skipQuestion(sessionId, roundId, { signal: controller.signal, requestId: logicalId, voiceAccessToken: sessionTokenRef.current ?? undefined })
+        : await conversationService.submitConversation(sessionId, roundId, audioSegments, { signal: controller.signal, requestId: logicalId, voiceAccessToken: sessionTokenRef.current ?? undefined })
       if (sessionActiveRef.current && requestId === requestIdRef.current) {
+        const currentNumber = /^R(\d+)$/.exec(roundId)
+        const nextNumber = nextPrompt ? /^R(\d+)$/.exec(nextPrompt.roundId) : null
+        if (nextPrompt && (nextPrompt.sessionId !== sessionId || !currentNumber || !nextNumber || Number(nextNumber[1]) !== Number(currentNumber[1]) + 1)) throw new Error('Invalid next round')
+        actionRef.current = null
+        setUncertainOutcome(false)
         setPendingSegments([])
         setLastRecording(null)
         if (!isSkip) {
@@ -157,9 +179,15 @@ function App() {
         conversation.completeProcessing(nextPrompt)
       }
     } catch (error) {
-      if (error instanceof DOMException && error.name === 'AbortError') return
       if (sessionActiveRef.current && requestId === requestIdRef.current) {
-        setProcessingError(familyFriendlyError(error))
+        const uncertain = !(error instanceof ConversationServiceError) || ['conflict', 'timeout', 'failed'].includes(error.code)
+        setUncertainOutcome(uncertain)
+        if (error instanceof ConversationServiceError && error.code === 'authorization') {
+          setSessionUnavailable(true)
+          setPendingSegments([]); setLastRecording(null); actionRef.current = null
+          recorder.discardRecording(); microphone.stopMicrophone()
+        }
+        setProcessingError(uncertain ? 'The conversation may still be processing. Please try again.' : familyFriendlyError(error))
         if (!isSkip) setDebugPhase('error')
         conversation.reportError()
       }
@@ -178,7 +206,13 @@ function App() {
     setDebugPhase('processing')
     setIsFinalizing(true)
     conversation.beginProcessing()
-    const completedRound = await recorder.finishRecording()
+    let completedRound: Awaited<ReturnType<typeof recorder.finishRecording>>
+    try { completedRound = await recorder.finishRecording() }
+    catch {
+      microphone.stopMicrophone(); isFinalizingRef.current = false; setIsFinalizing(false)
+      setProcessingError("We couldn't process your conversation. You can try again or continue with another question.")
+      conversation.reportError(); return
+    }
     microphone.stopMicrophone()
     if (!completedRound?.segments.length || !sessionActiveRef.current) {
       isFinalizingRef.current = false
@@ -192,7 +226,9 @@ function App() {
     }
     setPendingSegments(completedRound.segments)
     setLastRecording(completedRound.segments.at(-1) ?? null)
-    await requestFollowingPrompt(completedRound.segments, false)
+    const id = `${conversation.roundId}:${createRequestId()}`
+    actionRef.current = { id, roundId: conversation.roundId!, kind: 'reflect' }
+    await requestFollowingPrompt(completedRound.segments, false, id)
   }
 
   const pauseConversation = () => {
@@ -210,7 +246,7 @@ function App() {
   }
 
   const skipPrompt = () => {
-    if (isFinalizingRef.current || (conversation.status !== 'recording' && conversation.status !== 'paused' && conversation.status !== 'error')) return
+    if (sessionUnavailable || uncertainOutcome || isFinalizingRef.current || (conversation.status !== 'recording' && conversation.status !== 'paused' && conversation.status !== 'error')) return
     isFinalizingRef.current = true
     setIsFinalizing(true)
     recorder.discardRecording()
@@ -219,8 +255,10 @@ function App() {
     setLastRecording(null)
     setProcessingError(null)
     resumeAppendRef.current = false
+    const action = actionRef.current?.kind === 'skip' && actionRef.current.roundId === conversation.roundId ? actionRef.current : { id: `${conversation.roundId}:${createRequestId()}`, roundId: conversation.roundId!, kind: 'skip' as const }
+    actionRef.current = action
     conversation.beginProcessing()
-    void requestFollowingPrompt([], true)
+    void requestFollowingPrompt([], true, action.id)
   }
 
   const discardCurrentRecording = () => {
@@ -229,26 +267,29 @@ function App() {
     resumeAppendRef.current = false
     setLastRecording(null)
     setPendingSegments([])
+    actionRef.current = null
     setIsDiscardDialogOpen(false)
     if (conversation.status === 'recording') conversation.pauseDiscussion()
   }
 
   const retrySubmission = () => {
-    if (isFinalizingRef.current || conversation.status !== 'error' || pendingSegments.length === 0) return
+    const action = actionRef.current
+    if (sessionUnavailable || isFinalizingRef.current || conversation.status !== 'error' || !action || (action.kind === 'reflect' && pendingSegments.length === 0)) return
     isFinalizingRef.current = true
     debugStartedRef.current = performance.now()
     setDebugPhase('processing')
     setIsFinalizing(true)
     setProcessingError(null)
     conversation.beginProcessing()
-    void requestFollowingPrompt(pendingSegments, false)
+    void requestFollowingPrompt(pendingSegments, action.kind === 'skip', action.id)
   }
 
   const recordAgain = () => {
-    if (isFinalizingRef.current || conversation.status !== 'error') return
+    if (sessionUnavailable || uncertainOutcome || isFinalizingRef.current || conversation.status !== 'error') return
     recorder.discardRecording()
     microphone.stopMicrophone()
     setPendingSegments([])
+    actionRef.current = null
     setLastRecording(null)
     setProcessingError(null)
     setDebugPhase('idle')
@@ -259,18 +300,22 @@ function App() {
     sessionActiveRef.current = false
     requestIdRef.current += 1
     requestControllerRef.current?.abort()
-    if (sessionIdRef.current) void conversationService.endSession(sessionIdRef.current, { requestId: `session-end-${requestIdRef.current}` }).catch(() => undefined)
+    if (sessionIdRef.current) void conversationService.endSession(sessionIdRef.current, { requestId: `session-end-${requestIdRef.current}`, voiceAccessToken: sessionTokenRef.current ?? undefined }).catch(() => undefined)
     recorder.discardRecording()
     microphone.stopMicrophone()
     resumeAppendRef.current = false
     setLastRecording(null)
     setPendingSegments([])
+    actionRef.current = null
+    setSessionUnavailable(false)
+    setUncertainOutcome(false)
     setProcessingError(null)
     setDevelopmentDebug(null)
     setDebugPhase('idle')
     debugStartedRef.current = null
     setIsDiscardDialogOpen(false)
     sessionIdRef.current = null
+    sessionTokenRef.current = null
     preparedSessionRef.current = null
     conversation.endSession()
     isFinalizingRef.current = false
@@ -279,12 +324,14 @@ function App() {
 
   const cancelSetup = () => {
     const session = sessionIdRef.current
+    const token = sessionTokenRef.current
     sessionActiveRef.current = false
     requestControllerRef.current?.abort()
     preparedSessionRef.current = null
     sessionIdRef.current = null
+    sessionTokenRef.current = null
     setShowEnrollment(false)
-    if (session) void conversationService.endSession(session).catch(() => undefined)
+    if (session) void conversationService.endSession(session, { voiceAccessToken: token ?? undefined }).catch(() => undefined)
   }
   const beginPreparedConversation = () => {
     const response = preparedSessionRef.current
@@ -300,7 +347,7 @@ function App() {
   if (conversation.status === 'welcome') return <WelcomeScreen onStart={() => void startConversation(enrollmentEnabled)} pending={preparingSession} error={sessionStartError} />
   if (conversation.status === 'ended') return <EndScreen onReturnHome={conversation.returnHome} />
 
-  return <>{isDiscardDialogOpen && <DiscardRecordingDialog onCancel={() => setIsDiscardDialogOpen(false)} onConfirm={discardCurrentRecording} />}<ConversationScreen status={conversation.status} topic={conversation.topic} context={conversation.context} prompt={conversation.prompt} elapsedSeconds={conversation.elapsedSeconds} finishPrompt={() => void finishPrompt()} skipPrompt={skipPrompt} discardRecording={() => setIsDiscardDialogOpen(true)} retrySubmission={retrySubmission} recordAgain={recordAgain} togglePause={conversation.status === 'paused' ? resumeConversation : pauseConversation} endSession={endSession} isMicrophoneActive={microphone.state === 'active'} isAudioRecording={recorder.state === 'recording'} isFinalizing={isFinalizing} microphoneError={processingError ?? microphone.errorMessage ?? recorder.errorMessage} canRetry={pendingSegments.length > 0} />{import.meta.env.DEV && <AudioTestingPanel recording={lastRecording} />}{showDeveloperPanel && DeveloperPanel && <Suspense fallback={null}><DeveloperPanel result={developmentDebug} phase={debugPhase} diagnostic={processingError} onClear={() => setDevelopmentDebug(null)} /></Suspense>}</>
+  return <>{isDiscardDialogOpen && <DiscardRecordingDialog onCancel={() => setIsDiscardDialogOpen(false)} onConfirm={discardCurrentRecording} />}<ConversationScreen status={conversation.status} topic={conversation.topic} context={conversation.context} prompt={conversation.prompt} elapsedSeconds={conversation.elapsedSeconds} finishPrompt={() => void finishPrompt()} skipPrompt={skipPrompt} discardRecording={() => setIsDiscardDialogOpen(true)} retrySubmission={retrySubmission} recordAgain={recordAgain} togglePause={conversation.status === 'paused' ? resumeConversation : pauseConversation} endSession={endSession} isMicrophoneActive={microphone.state === 'active'} isAudioRecording={recorder.state === 'recording'} isFinalizing={isFinalizing} microphoneError={processingError ?? microphone.errorMessage ?? recorder.errorMessage} canRetry={!sessionUnavailable && (pendingSegments.length > 0 || actionRef.current?.kind === 'skip')} sessionUnavailable={sessionUnavailable} uncertainOutcome={uncertainOutcome} />{import.meta.env.DEV && <AudioTestingPanel recording={lastRecording} />}{showDeveloperPanel && DeveloperPanel && <Suspense fallback={null}><DeveloperPanel result={developmentDebug} phase={debugPhase} diagnostic={processingError} onClear={() => setDevelopmentDebug(null)} /></Suspense>}</>
 }
 
 export default App

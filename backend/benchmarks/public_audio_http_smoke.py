@@ -12,6 +12,8 @@ import httpx
 
 BACKEND = Path(__file__).resolve().parents[1]
 ROOT = Path.home() / 'Downloads' / 'Together-rounds'
+if not (BACKEND.parent / 'PHASE_7_9B_FROZEN_CONFIG.json').is_file():
+    raise SystemExit('Original frozen configuration is missing; provide the original artifact, not the example.')
 policy = json.loads((BACKEND.parent / 'PHASE_7_9B_FROZEN_CONFIG.json').read_text(encoding='utf-8'))
 assert [policy[k] for k in ('min_similarity', 'min_margin', 'min_speech_seconds')] == [0.4, 0.1, 1]
 key = secrets.token_urlsafe(32)

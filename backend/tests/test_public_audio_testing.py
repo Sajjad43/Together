@@ -93,6 +93,7 @@ def test_file_uploads_diagnostics_session_authorization_and_isolation(monkeypatc
         assert result.status_code == 200 and result.json()['status'] == 'ENROLLED'
         assert 'vector' not in result.text
         assert reflect(c, first, other_token).status_code == 403
+        assert c.post('/api/conversation/skip', headers={'X-Voice-Session-Token': other_token}, json={'session_id': first['session_id'], 'round_id': first['round_id']}).status_code == 403
         assert reflect(c, first, token, b'private audio').status_code == 422
         assert c.get('/api/voice/status', headers={'X-Session-ID': first['session_id'], 'X-Voice-Session-Token': other_token}).status_code == 403
         result = reflect(c, first, token)
@@ -104,14 +105,15 @@ def test_file_uploads_diagnostics_session_authorization_and_isolation(monkeypatc
         assert 'public_test_debug' not in reflect(c, body, token).json()
         assert c.post('/api/session/end', json={'session_id': first['session_id']}, headers={'X-Voice-Session-Token': other_token}).status_code == 403
         assert c.post('/api/session/end', json={'session_id': first['session_id']}, headers={'X-Voice-Session-Token': token}).status_code == 204
-        assert c.get('/api/voice/status', headers=headers).status_code == 410
+        assert c.get('/api/voice/status', headers=headers).status_code == 403
         assert c.post('/api/session/end', json={'session_id': other['session_id']}, headers={'X-Voice-Session-Token': other_token}).status_code == 204
 
 
 def test_ordinary_sessions_never_receive_public_diagnostics():
     with client() as c:
-        s = c.post('/api/session/start').json()
-        response = reflect(c, s, '')
+        started = c.post('/api/session/start')
+        s = started.json()
+        response = reflect(c, s, started.headers['x-voice-session-token'])
         assert response.status_code == 200 and 'public_test_debug' not in response.json()
 
 
@@ -129,3 +131,17 @@ def test_multiple_rounds_keep_registered_participants_and_unique_round_ids():
             current = result.json()
         assert seen == [f'R{i:03}' for i in range(1, 8)]
         assert participant['participant_id'] in c.get('/api/voice/status', headers=headers).text
+
+
+def test_public_audio_recovery_never_caches_diagnostic_content():
+    with client() as c:
+        session, token = start(c)
+        args = {'headers': {'X-Voice-Session-Token': token},
+            'data': {'session_id': session['session_id'], 'round_id': session['round_id'], 'request_id': 'fictional-public-action'},
+            'files': {'audio_segments': ('public.wav', valid_wav_bytes(), 'audio/wav')}}
+        first = c.post('/api/conversation/reflect', **args)
+        assert first.status_code == 200 and 'public_test_debug' in first.json()
+        second = c.post('/api/conversation/reflect', **args)
+        assert second.status_code == 200 and 'public_test_debug' not in second.json()
+        assert second.json()['round_id'] == first.json()['round_id']
+        assert 'Fictional words.' not in str(session_service._sessions[session['session_id']].recovery)

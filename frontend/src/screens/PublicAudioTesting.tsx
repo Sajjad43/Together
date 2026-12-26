@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createApiVoiceEnrollmentService } from '../services/apiVoiceEnrollmentService'
 import type { ServerParticipant } from '../services/apiVoiceEnrollmentService'
+import { createRequestId } from '../services/requestId'
 
 type Session = { sessionId: string; token: string; roundId: string; prompt: string }
 type Result = {
@@ -28,6 +29,7 @@ export default function PublicAudioTesting() {
   const busyRef = useRef(false)
   const controller = useRef<AbortController | null>(null)
   const sessionRef = useRef<Session | null>(null); sessionRef.current = session
+  const actionRef = useRef<{ round: string; id: string; name: string; size: number; modified: number } | null>(null)
 
   useEffect(() => { if (!busy) return; const start = Date.now(); const timer = window.setInterval(() => setElapsed(Math.floor((Date.now() - start) / 1000)), 250); return () => window.clearInterval(timer) }, [busy])
   useEffect(() => () => { generation.current++; controller.current?.abort() }, [])
@@ -71,9 +73,12 @@ export default function PublicAudioTesting() {
     if (ticket === generation.current) setPeople(statuses)
   })
   const process = () => session && audio && void run(async (ticket, signal) => {
-    const form = new FormData(); form.append('session_id', session.sessionId); form.append('round_id', session.roundId); form.append('audio_segments', audio, audio.name)
+    const prior = actionRef.current
+    const action = prior && prior.round === session.roundId && prior.name === audio.name && prior.size === audio.size && prior.modified === audio.lastModified ? prior : { round: session.roundId, id: createRequestId(), name: audio.name, size: audio.size, modified: audio.lastModified }
+    actionRef.current = action
+    const form = new FormData(); form.append('session_id', session.sessionId); form.append('round_id', session.roundId); form.append('request_id', action.id); form.append('audio_segments', audio, audio.name)
     setAudio(null); setResult(null)
-    const timeout = window.setTimeout(() => controller.current?.abort(), 300_000)
+    const timeout = window.setTimeout(() => controller.current?.abort(), 600_000)
     let response: Response
     try { response = await fetch(`${api}/api/conversation/reflect`, { method: 'POST', headers: { 'X-Voice-Session-Token': session.token }, body: form, signal, cache: 'no-store' }) }
     finally { window.clearTimeout(timeout) }
@@ -82,8 +87,10 @@ export default function PublicAudioTesting() {
       throw Error('Processing failed')
     }
     const data = await response.json() as { session_id: string; round_id: string; prompt: string; public_test_debug?: Result }
-    if (data.session_id !== session.sessionId || !data.round_id) throw Error('Invalid response')
+    const currentRound = /^R(\d+)$/.exec(session.roundId); const nextRound = /^R(\d+)$/.exec(data.round_id)
+    if (data.session_id !== session.sessionId || !currentRound || !nextRound || Number(nextRound[1]) !== Number(currentRound[1]) + 1) throw Error('Invalid response')
     if (ticket === generation.current) {
+      actionRef.current = null
       setSession({ ...session, roundId: data.round_id, prompt: data.prompt })
       if (data.public_test_debug?.round_id === session.roundId) setResult(data.public_test_debug)
       else setError('The round advanced, but authorized diagnostics were unavailable. Check the backend diagnostics flag.')
@@ -92,6 +99,7 @@ export default function PublicAudioTesting() {
   const end = () => {
     const current = sessionRef.current
     generation.current++; controller.current?.abort(); controller.current = null; busyRef.current = false
+    actionRef.current = null
     setSession(null); setPeople([]); setSamples({}); setAudio(null); setResult(null); setName(''); setKey(''); setBusy(false); setError(null)
     if (current) void fetch(`${api}/api/session/end`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Voice-Session-Token': current.token }, body: JSON.stringify({ session_id: current.sessionId }), cache: 'no-store' }).catch(() => undefined)
   }

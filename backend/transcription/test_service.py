@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import os
+import asyncio
 import tempfile
+import threading
 from pathlib import Path
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -39,6 +42,70 @@ def test_transcribe_requires_audio_segments(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(service, "load_model", lambda *_args, **_kwargs: object())
     with TestClient(service.create_app()) as client:
         assert client.post("/transcribe").status_code == 422
+
+
+def test_unexpected_inference_failure_is_sanitized_and_files_removed(monkeypatch, tmp_path):
+    marker = 'synthetic-private-error-marker'
+    monkeypatch.setattr(service, 'load_model', lambda *_args, **_kwargs: object())
+    monkeypatch.setattr(service.tempfile, 'gettempdir', lambda: str(tmp_path))
+    def fail(*_args, **_kwargs):
+        raise RuntimeError(marker)
+    monkeypatch.setattr(service, '_transcribe_paths', fail)
+    with TestClient(service.create_app()) as client:
+        response = client.post('/transcribe', files={'audio_segments': ('fictional.wav', b'mock', 'audio/wav')})
+        assert response.status_code == 503 and marker not in response.text
+        assert response.headers['cache-control'] == 'no-store'
+        assert not client.app.state.inference_lock.locked()
+    assert not list(tmp_path.glob('together-stt-*'))
+
+
+def test_temp_directory_creation_failure_releases_inference_lock(monkeypatch):
+    monkeypatch.setattr(service, 'load_model', lambda *_args, **_kwargs: object())
+    def fail(**_kwargs): raise OSError('synthetic private path')
+    monkeypatch.setattr(service.tempfile, 'mkdtemp', fail)
+    with TestClient(service.create_app()) as client:
+        response = client.post('/transcribe', files={'audio_segments': ('fictional.wav', b'mock', 'audio/wav')})
+        assert response.status_code == 503 and 'synthetic private path' not in response.text
+        assert not client.app.state.inference_lock.locked()
+
+
+@pytest.mark.parametrize('mode', ['timeout', 'cancellation'])
+def test_inflight_thread_keeps_audio_until_completion(monkeypatch, tmp_path, mode):
+    entered, release = threading.Event(), threading.Event()
+    seen = []
+    original_mkdtemp = tempfile.mkdtemp
+    monkeypatch.setattr(service.tempfile, 'mkdtemp', lambda **kwargs: original_mkdtemp(dir=tmp_path, **kwargs))
+    monkeypatch.setattr(service, '_timeout_seconds', lambda: .15 if mode == 'timeout' else 10.)
+    def inference(paths, _config):
+        seen.extend(paths)
+        entered.set()
+        if not release.wait(5): raise RuntimeError('test worker timed out')
+        assert paths[0].exists()
+        return fake_response()
+    monkeypatch.setattr(service, '_transcribe_paths', inference)
+
+    async def scenario():
+        app = service.create_app()
+        app.state.model_ready = True
+        app.state.configuration = object()
+        app.state.inference_lock = asyncio.Lock()
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
+            pending = asyncio.create_task(client.post('/transcribe', files={'audio_segments': ('fictional.wav', b'mock', 'audio/wav')}))
+            try:
+                assert await asyncio.to_thread(entered.wait, 3)
+                if mode == 'cancellation':
+                    pending.cancel()
+                    with pytest.raises(asyncio.CancelledError): await pending
+                else:
+                    assert (await pending).status_code == 504
+                assert seen[0].exists() and app.state.inference_lock.locked()
+            finally:
+                release.set()
+            for _ in range(200):
+                if not app.state.inference_lock.locked(): break
+                await asyncio.sleep(.01)
+            assert not app.state.inference_lock.locked() and not seen[0].exists()
+    asyncio.run(scenario())
 
 
 def test_combines_paused_segments_in_order(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

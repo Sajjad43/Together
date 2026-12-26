@@ -3,7 +3,7 @@ from io import BytesIO
 import wave
 import pytest
 
-from fastapi.testclient import TestClient
+from tests.authenticated_client import AuthenticatedClient as TestClient
 
 from main import app
 from routes import conversation as conversation_route
@@ -71,7 +71,7 @@ def test_duplicate_and_expired_rounds_are_rejected() -> None:
 
     session_service._sessions[first_round["session_id"]].expires_at = datetime.now(UTC) - timedelta(seconds=1)
     expired_response = client.post("/api/conversation/skip", json={"session_id": first_round["session_id"], "round_id": "R002"})
-    assert expired_response.status_code == 410
+    assert expired_response.status_code == 403
 
 
 def test_invalid_audio_upload_is_rejected_without_advancing_round() -> None:

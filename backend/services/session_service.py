@@ -2,6 +2,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from threading import Lock
 from uuid import uuid4
+from collections import OrderedDict
 import secrets
 
 from fastapi import HTTPException, status
@@ -10,6 +11,16 @@ from models.conversation import ConversationResponse
 from models.voice_enrollment import EnrollmentStatus, VoiceProfile
 
 SESSION_TTL = timedelta(minutes=30)
+MAX_RECOVERY_RECORDS = 64
+
+
+@dataclass
+class RecoveryRecord:
+    operation: str
+    round_id: str
+    fingerprint: str
+    state: str = 'processing'
+    response: ConversationResponse | None = field(default=None, repr=False)
 
 SCRIPTED_PROMPTS = [
     "What was different about Saturday for each of you?",
@@ -27,6 +38,7 @@ class ConversationSession:
     round_number: int = 1
     submitted_rounds: set[str] = field(default_factory=set)
     processing_rounds: set[str] = field(default_factory=set)
+    recovery: OrderedDict[str, RecoveryRecord] = field(default_factory=OrderedDict, repr=False)
     voice_profiles: dict[str, VoiceProfile] = field(default_factory=dict, repr=False)
     participant_aliases: dict[str, str] = field(default_factory=dict, repr=False)
     next_alias_number: int = 1
@@ -62,6 +74,61 @@ class InMemorySessionService:
             session.expires_at = datetime.now(UTC) + SESSION_TTL
             return self._response_for(session)
 
+    def begin_request(self, session_id: str, round_id: str, request_id: str, operation: str, fingerprint: str) -> ConversationResponse | None:
+        """Atomically reserve a logical action, or recover a still-current response."""
+        with self._lock:
+            session = self._get_active_session(session_id)
+            record = session.recovery.get(request_id)
+            if record:
+                if (record.round_id, record.operation, record.fingerprint) != (round_id, operation, fingerprint):
+                    raise HTTPException(409, 'Request conflicts with an earlier action.')
+                if record.state == 'completed':
+                    if record.response and record.response.round_id == self._round_id(session.round_number - 1):
+                        return record.response.model_copy(deep=True)
+                    raise HTTPException(409, 'The discussion has already moved on.')
+                if record.state == 'processing':
+                    raise HTTPException(409, 'This discussion round is already being processed.', headers={'Retry-After': '1'})
+            self._validate_current_round(session_id, round_id)
+            if round_id in session.processing_rounds:
+                raise HTTPException(409, 'This discussion round is already being processed.', headers={'Retry-After': '1'})
+            if record is None:
+                while len(session.recovery) >= MAX_RECOVERY_RECORDS:
+                    oldest = next((key for key, value in session.recovery.items() if value.state != 'processing'), None)
+                    if oldest is None:
+                        raise HTTPException(503, 'Conversation processing is busy.')
+                    del session.recovery[oldest]
+                record = RecoveryRecord(operation, round_id, fingerprint)
+                session.recovery[request_id] = record
+            else:
+                record.state = 'processing'
+            session.processing_rounds.add(round_id)
+            return None
+
+    def complete_request(self, session_id: str, round_id: str, request_id: str) -> ConversationResponse:
+        with self._lock:
+            session = self._validate_current_round(session_id, round_id)
+            record = session.recovery.get(request_id)
+            if not record or record.state != 'processing' or round_id not in session.processing_rounds:
+                raise HTTPException(409, 'This discussion round is not reserved for processing.')
+            session.processing_rounds.remove(round_id)
+            session.submitted_rounds.add(round_id)
+            session.prompt_index = (session.prompt_index + 1) % len(SCRIPTED_PROMPTS)
+            session.round_number += 1
+            session.expires_at = datetime.now(UTC) + SESSION_TTL
+            response = self._response_for(session)
+            record.state = 'completed'
+            record.response = response.model_copy(deep=True)
+            return response
+
+    def fail_request(self, session_id: str, round_id: str, request_id: str) -> None:
+        with self._lock:
+            session = self._sessions.get(session_id)
+            if session:
+                record = session.recovery.get(request_id)
+                if record and record.state == 'processing' and record.round_id == round_id:
+                    record.state = 'failed'
+                    session.processing_rounds.discard(round_id)
+
     def voice_token_for_new_session(self, session_id: str) -> str:
         with self._lock:
             return self._get_active_session(session_id).voice_access_token
@@ -75,10 +142,17 @@ class InMemorySessionService:
         with self._lock:
             return self._get_active_session(session_id).public_test
 
-    def require_voice_owner(self, session_id: str, token: str) -> None:
+    def require_voice_owner(self, session_id: str, token: str | None) -> None:
         with self._lock:
-            session = self._get_active_session(session_id)
-            if not token or not token.isascii() or not secrets.compare_digest(session.voice_access_token, token):
+            try:
+                session = self._get_active_session(session_id)
+            except HTTPException:
+                session = None
+            # One response for missing, expired, ended and mismatched sessions.
+            expected = session.voice_access_token if session else 'unavailable-session-token'
+            supplied = token if token and token.isascii() else ''
+            valid = secrets.compare_digest(expected, supplied)
+            if session is None or not valid:
                 raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='Voice session access denied.')
 
     def claim_round(self, session_id: str, round_id: str) -> None:
@@ -186,6 +260,8 @@ class InMemorySessionService:
             profile.status = EnrollmentStatus.REVOKED
         session.voice_profiles.clear()
         session.participant_aliases.clear()
+        session.recovery.clear()
+        session.processing_rounds.clear()
 
     @staticmethod
     def _round_id(prompt_index: int) -> str:

@@ -14,6 +14,7 @@ function getMicrophoneError(error: unknown) {
 export function useMicrophone() {
   const streamRef = useRef<MediaStream | null>(null)
   const requestIdRef = useRef(0)
+  const pendingRef = useRef<Promise<MediaStream> | null>(null)
   const [state, setState] = useState<MicrophoneState>('idle')
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
 
@@ -25,9 +26,15 @@ export function useMicrophone() {
   }, [])
 
   const startMicrophone = useCallback(async () => {
-    stopMicrophone()
     const requestId = requestIdRef.current + 1
     requestIdRef.current = requestId
+    const previous = pendingRef.current
+    if (previous) {
+      try { await previous } catch { /* The earlier request is handled by its own caller. */ }
+      if (requestId !== requestIdRef.current) return false
+    }
+    streamRef.current?.getTracks().forEach((track) => track.stop())
+    streamRef.current = null
     setErrorMessage(null)
 
     if (!window.isSecureContext) {
@@ -44,7 +51,10 @@ export function useMicrophone() {
 
     setState('requesting')
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false })
+      const pending = navigator.mediaDevices.getUserMedia({ audio: true, video: false })
+      pendingRef.current = pending
+      let stream: MediaStream
+      try { stream = await pending } finally { if (pendingRef.current === pending) pendingRef.current = null }
       if (requestId !== requestIdRef.current) {
         stream.getTracks().forEach((track) => track.stop())
         return false
@@ -58,7 +68,7 @@ export function useMicrophone() {
       setErrorMessage(getMicrophoneError(error))
       return false
     }
-  }, [stopMicrophone])
+  }, [])
 
   const getMicrophoneStream = useCallback(() => streamRef.current, [])
 

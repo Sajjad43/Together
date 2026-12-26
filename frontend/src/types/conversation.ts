@@ -24,7 +24,7 @@ export type ConversationResponse = {
   topic: string
   context: string
   prompt: string
-  /** Session-scoped credential kept only in memory for voice enrollment. */
+  /** Session-scoped credential kept only in memory. */
   voiceAccessToken?: string
   /** Present only when both local development transcript safeguards are enabled. */
   developmentTranscript?: string
@@ -35,6 +35,7 @@ export type RequestOptions = {
   signal?: AbortSignal
   requestId?: string
   timeoutMs?: number
+  voiceAccessToken?: string
 }
 
 export interface ConversationService {

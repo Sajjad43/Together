@@ -1,6 +1,7 @@
 fastapi>=0.115,<1.0
 uvicorn[standard]>=0.30,<1.0
 python-multipart>=0.0.9,<1.0
+python-dotenv==1.2.4
 # Pin to a Python 3.12 Windows wheel. Newer releases may require a local
 # FFmpeg/C++ build toolchain when a wheel is unavailable.
 av==12.3.0

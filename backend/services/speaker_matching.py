@@ -3,14 +3,12 @@ import math
 import os
 from services.voice_profiles import voice_profile_service
 from services.voice_worker_client import voice_worker
+from services.config_values import boolean
 
 
 def load_matching_policy():
     def flag(name, default='false'):
-        value = os.getenv(name, default).strip().lower()
-        if value not in ('true', 'false'):
-            raise ValueError('Invalid voice matching setting.')
-        return value == 'true'
+        return boolean(name, default)
     enabled = flag('VOICE_MATCHING_ENABLED')
     calibrated = flag('VOICE_MATCH_CALIBRATED')
     def number(name):

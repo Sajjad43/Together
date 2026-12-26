@@ -181,6 +181,8 @@ def evaluate():
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(); parser.add_argument('stage', choices=['verify', 'predict', 'evaluate']); args = parser.parse_args()
+    if args.stage != 'verify' and not CONFIG.is_file():
+        raise SystemExit('Original frozen configuration is missing; provide the original artifact, not the example.')
     if args.stage == 'verify': print(json.dumps({'verified_files': verify()}))
     elif args.stage == 'predict':
         verify(); predict(json.loads(CONFIG.read_text(encoding='utf-8')))

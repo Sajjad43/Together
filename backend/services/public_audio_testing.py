@@ -6,6 +6,7 @@ import secrets
 from urllib.parse import urlsplit
 
 from fastapi import HTTPException, Request, UploadFile
+from services.config_values import boolean
 
 ENROLLMENT_HASHES = frozenset(x.lower() for x in (
     '12B35566AE3418B91EBB3B495C79FB1DC8A76BD69A96B76B2A07D0380AF5BC11',
@@ -28,16 +29,23 @@ ROUND_HASHES = frozenset(x.lower() for x in (
 ))
 
 
+def _testing_flag(name):
+    try:
+        return boolean(name)
+    except ValueError:
+        raise HTTPException(503, 'Testing configuration is unavailable.') from None
+
+
 def enabled():
-    return os.getenv('TOGETHER_ENV', '').lower() == 'development' and os.getenv('TOGETHER_PUBLIC_AUDIO_TESTING', '').lower() == 'true'
+    return os.getenv('TOGETHER_ENV', '').strip().lower() == 'development' and _testing_flag('TOGETHER_PUBLIC_AUDIO_TESTING')
 
 
 def diagnostics_enabled():
-    return enabled() and os.getenv('TOGETHER_PUBLIC_AUDIO_DIAGNOSTICS', '').lower() == 'true'
+    return enabled() and _testing_flag('TOGETHER_PUBLIC_AUDIO_DIAGNOSTICS')
 
 
 def exclusive_mode():
-    return enabled() and os.getenv('TOGETHER_PUBLIC_AUDIO_EXCLUSIVE', '').lower() == 'true'
+    return enabled() and _testing_flag('TOGETHER_PUBLIC_AUDIO_EXCLUSIVE')
 
 
 def require_local(request: Request):

@@ -27,6 +27,8 @@ def save(path, data):
 
 def verified(i):
     path = ROOT/'audio'/f'round_{i:02}.wav'
+    from benchmarks.phase_7_9d_transcription import require_public_round
+    require_public_round(path)
     prediction = read(PREV/f'round_{i:02}_A.json')
     transcript = read(STT/f'round_{i:02}_whisper.json')
     if prediction['status'] != 'ok' or prediction['audio_sha256'] != sha(path) or transcript['audio_sha256'] != sha(path) or prediction['config_sha256'] != sha(POLICY):
@@ -214,4 +216,5 @@ def score():
 
 if __name__ == '__main__':
     parser=argparse.ArgumentParser();parser.add_argument('stage',choices=['match','align','score']);arg=parser.parse_args()
+    if not POLICY.is_file(): raise SystemExit('Original frozen configuration is missing; provide the original artifact, not the example.')
     {'match':match,'align':align,'score':score}[arg.stage]()

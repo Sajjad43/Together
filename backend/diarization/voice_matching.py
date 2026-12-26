@@ -12,6 +12,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 import numpy as np
+from services.config_values import boolean
 from diarization.voice_embedding import VoiceEmbedding, normalize_embedding
 from diarization.voice_similarity import cosine_similarity
 
@@ -49,10 +50,8 @@ class MatchingPolicy:
         def number(name):
             value = os.getenv(name, '').strip()
             return float(value) if value else None
-        raw = os.getenv('VOICE_MATCHING_ENABLED', 'false').strip().lower()
-        if raw not in ('true', 'false'):
-            raise ValueError('VOICE_MATCHING_ENABLED must be true or false.')
-        return cls(enabled=raw == 'true', mode=os.getenv('VOICE_MATCHING_MODE', 'cluster').strip().lower(),
+        enabled = boolean('VOICE_MATCHING_ENABLED')
+        return cls(enabled=enabled, mode=os.getenv('VOICE_MATCHING_MODE', 'cluster').strip().lower(),
                    min_similarity=number('VOICE_MATCH_MIN_SIMILARITY'), min_margin=number('VOICE_MATCH_MIN_MARGIN'),
                    min_speech_seconds=number('VOICE_MATCH_MIN_SPEECH_SECONDS'))
 

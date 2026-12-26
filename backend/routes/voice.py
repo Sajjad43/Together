@@ -36,7 +36,7 @@ def checked_name(value):
 
 @router.post('/participant', response_model=VoiceParticipantStatus)
 async def create_participant(body: ParticipantNameRequest, x_session_id: Annotated[str, Header(min_length=1, max_length=100)],
-                             x_voice_session_token: Annotated[str, Header(min_length=1, max_length=256)]):
+                             x_voice_session_token: Annotated[str | None, Header(max_length=256)] = None):
     owner(x_session_id, x_voice_session_token)
     participant = voice_profile_service.create_participant(x_session_id, checked_name(body.display_name))
     return next(item for item in voice_profile_service.get_status_details(x_session_id) if item['participant_id'] == participant.participant_id)
@@ -44,7 +44,7 @@ async def create_participant(body: ParticipantNameRequest, x_session_id: Annotat
 
 @router.patch('/participant/{participant_id}', response_model=VoiceParticipantStatus)
 async def rename_participant(participant_id: str, body: ParticipantNameRequest, x_session_id: Annotated[str, Header(min_length=1, max_length=100)],
-                             x_voice_session_token: Annotated[str, Header(min_length=1, max_length=256)]):
+                             x_voice_session_token: Annotated[str | None, Header(max_length=256)] = None):
     owner(x_session_id, x_voice_session_token)
     voice_profile_service.rename_participant(x_session_id, participant_id, checked_name(body.display_name))
     return next(item for item in voice_profile_service.get_status_details(x_session_id) if item['participant_id'] == participant_id)
@@ -52,7 +52,7 @@ async def rename_participant(participant_id: str, body: ParticipantNameRequest, 
 
 @router.post('/participant/{participant_id}/decline', response_model=VoiceParticipantStatus)
 async def decline_participant(participant_id: str, x_session_id: Annotated[str, Header(min_length=1, max_length=100)],
-                              x_voice_session_token: Annotated[str, Header(min_length=1, max_length=256)]):
+                              x_voice_session_token: Annotated[str | None, Header(max_length=256)] = None):
     owner(x_session_id, x_voice_session_token)
     voice_profile_service.decline_enrollment(x_session_id, participant_id)
     return next(item for item in voice_profile_service.get_status_details(x_session_id) if item['participant_id'] == participant_id)
@@ -64,7 +64,7 @@ async def enroll_voice(
     session_id: Annotated[str, Form(min_length=1, max_length=100)],
     display_name: Annotated[str, Form(min_length=1, max_length=80)],
     audio_file: Annotated[UploadFile, File()],
-    x_voice_session_token: Annotated[str, Header(min_length=1, max_length=256)],
+    x_voice_session_token: Annotated[str | None, Header(max_length=256)] = None,
     participant_id: Annotated[str | None, Form(max_length=100)] = None,
 ):
     owner(session_id, x_voice_session_token)
@@ -132,14 +132,14 @@ async def enroll_voice(
 
 @router.get('/status', response_model=VoiceStatusResponse)
 async def voice_status(x_session_id: Annotated[str, Header(min_length=1, max_length=100)],
-                       x_voice_session_token: Annotated[str, Header(min_length=1, max_length=256)]):
+                       x_voice_session_token: Annotated[str | None, Header(max_length=256)] = None):
     owner(x_session_id, x_voice_session_token)
     return {'participants': voice_profile_service.get_status_details(x_session_id)}
 
 
 @router.delete('/participant/{participant_id}', status_code=204)
 async def remove_participant(participant_id: str, x_session_id: Annotated[str, Header(min_length=1, max_length=100)],
-                             x_voice_session_token: Annotated[str, Header(min_length=1, max_length=256)]):
+                             x_voice_session_token: Annotated[str | None, Header(max_length=256)] = None):
     owner(x_session_id, x_voice_session_token)
     voice_profile_service.remove_participant(x_session_id, participant_id)
     return Response(status_code=204)
@@ -147,7 +147,7 @@ async def remove_participant(participant_id: str, x_session_id: Annotated[str, H
 
 @router.delete('/session', status_code=204)
 async def clear_session(x_session_id: Annotated[str, Header(min_length=1, max_length=100)],
-                        x_voice_session_token: Annotated[str, Header(min_length=1, max_length=256)]):
+                        x_voice_session_token: Annotated[str | None, Header(max_length=256)] = None):
     owner(x_session_id, x_voice_session_token)
     voice_profile_service.clear_session_profiles(x_session_id)
     cancel_session_jobs(x_session_id)

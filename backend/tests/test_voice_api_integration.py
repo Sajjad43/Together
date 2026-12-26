@@ -86,8 +86,8 @@ def test_enroll_reenroll_status_remove_and_session_isolation(voice_test):
     assert client.delete(f'/api/voice/participant/{participant}', headers=headers(first, first_token)).status_code == 204
     assert client.get('/api/voice/status', headers=headers(first, first_token)).json() == {'participants': []}
     assert client.delete('/api/voice/session', headers=headers(first, first_token)).status_code == 204
-    assert client.post('/api/session/end', json={'session_id': first}).status_code == 204
-    assert client.get('/api/voice/status', headers=headers(first, first_token)).status_code == 410
+    assert client.post('/api/session/end', headers={'X-Voice-Session-Token': first_token}, json={'session_id': first}).status_code == 204
+    assert client.get('/api/voice/status', headers=headers(first, first_token)).status_code == 403
 
 
 def test_worker_failure_removes_temporary_file_and_uncommitted_profile(voice_test, monkeypatch):
@@ -198,7 +198,7 @@ def test_end_cancels_pending_enrollment_and_cleans_files(monkeypatch, tmp_path):
             pending = asyncio.create_task(client.post('/api/voice/enroll', data={'session_id': session, 'display_name': 'Member'},
                 headers={'X-Voice-Session-Token': token}, files={'audio_file': ('sample.wav', b'fixture', 'audio/wav')}))
             await entered.wait()
-            assert (await client.post('/api/session/end', json={'session_id': session})).status_code == 204
+            assert (await client.post('/api/session/end', headers={'X-Voice-Session-Token': token}, json={'session_id': session})).status_code == 204
             with pytest.raises(asyncio.CancelledError):
                 await pending
             assert cleaned and not (tmp_path / 'pending-audio').exists()

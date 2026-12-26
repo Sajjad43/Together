@@ -82,8 +82,8 @@ def load_model(configuration: ModelConfiguration | None = None, *, local_files_o
             raise
         except MemoryError as error:
             raise ModelLoadError("Not enough memory was available to load the transcription model. Close other applications and retry.") from error
-        except Exception as error:
-            raise ModelLoadError(f"Could not load the local {active_configuration.model_name} model: {error}") from error
+        except Exception:
+            raise ModelLoadError("The local transcription model could not be loaded.") from None
 
 
 def clear_loaded_model() -> None:

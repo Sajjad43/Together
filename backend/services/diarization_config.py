@@ -2,6 +2,7 @@
 import math
 import os
 from dataclasses import dataclass
+from services.config_values import boolean
 
 
 @dataclass(frozen=True)
@@ -16,10 +17,7 @@ class DiarizationConfig:
 
 
 def _boolean(name, default):
-    value = os.getenv(name, default).strip().lower()
-    if value not in ('true', 'false', '1', '0'):
-        raise ValueError(f'{name} must be true or false')
-    return value in ('true', '1')
+    return boolean(name, default)
 
 
 def load_diarization_config():

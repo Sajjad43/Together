@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import math
 import os
 import shutil
 import tempfile
@@ -20,6 +21,7 @@ from transcription.config import ModelConfiguration, load_model_configuration
 from transcription.model_loader import ModelLoadError, clear_loaded_model, load_model
 from transcription.schemas import HealthResponse, TranscriptSegmentResponse, TranscriptWordResponse, TranscriptionResponse
 from transcription.transcriber import SUPPORTED_EXTENSIONS, TranscriptionError, transcribe_audio
+from services.privacy_headers import NoStoreMiddleware
 
 MAX_SEGMENT_BYTES = 25 * 1024 * 1024
 MAX_TOTAL_BYTES = 60 * 1024 * 1024
@@ -32,7 +34,7 @@ def _timeout_seconds() -> float:
         timeout = float(os.getenv("TOGETHER_STT_PROCESSING_TIMEOUT_SECONDS", str(DEFAULT_TIMEOUT_SECONDS)))
     except ValueError as error:
         raise RuntimeError("TOGETHER_STT_PROCESSING_TIMEOUT_SECONDS must be a number.") from error
-    if timeout <= 0:
+    if not math.isfinite(timeout) or timeout <= 0:
         raise RuntimeError("TOGETHER_STT_PROCESSING_TIMEOUT_SECONDS must be positive.")
     return timeout
 
@@ -83,7 +85,7 @@ async def _copy_uploads(uploads: list[UploadFile], directory: Path) -> list[Path
                 raise HTTPException(status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, detail="Unsupported audio format.")
             path = directory / f"segment-{index}{extension}"
             segment_size = 0
-            with path.open("wb") as destination:
+            with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'wb') as destination:
                 while chunk := await upload.read(COPY_CHUNK_BYTES):
                     segment_size += len(chunk)
                     total_size += len(chunk)
@@ -167,6 +169,7 @@ async def _cleanup_after_inference(task: asyncio.Task, directory: Path, lock: as
 
 def create_app() -> FastAPI:
     app = FastAPI(title="Together Local Transcription Service", version="0.1.0", lifespan=lifespan)
+    app.add_middleware(NoStoreMiddleware, paths=('/transcribe',))
 
     @app.get("/health", response_model=HealthResponse)
     async def health(request: Request) -> HealthResponse:
@@ -190,11 +193,12 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Transcription service is busy. Please retry shortly.")
         await lock.acquire()
 
-        directory = Path(tempfile.mkdtemp(prefix="together-stt-"))
+        directory: Path | None = None
         cleanup_in_request = True
         release_lock_in_request = True
         task: asyncio.Task | None = None
         try:
+            directory = Path(tempfile.mkdtemp(prefix="together-stt-"))
             paths = await _copy_uploads(audio_segments, directory)
             task = asyncio.create_task(run_in_threadpool(_transcribe_paths, paths, request.app.state.configuration))
             try:
@@ -213,8 +217,12 @@ def create_app() -> FastAPI:
             if error.code == "model_initialization_failed":
                 raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Transcription model failed during processing.") from error
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="The audio could not be transcribed.") from error
+        except HTTPException:
+            raise
+        except Exception:
+            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Transcription is unavailable.") from None
         finally:
-            if cleanup_in_request:
+            if cleanup_in_request and directory is not None:
                 shutil.rmtree(directory, ignore_errors=True)
             if release_lock_in_request and lock.locked():
                 lock.release()
